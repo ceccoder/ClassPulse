@@ -1,187 +1,213 @@
-# ClassPulse — YouTube Live Classroom Poll & Engagement System
+# ClassPulse — Real-Time YouTube Live Classroom Polling & Analytics
 
-**ClassPulse** is a real-time full-stack teacher dashboard designed for YouTube Live interactive classes. Teachers conduct live streams while students respond directly in the YouTube Live Chat. ClassPulse automatically fetches chat messages, detects valid poll responses, tracks real-time vote analytics, and renders live Chart.js visualizations—updating instantly via WebSockets without page refreshes.
+ClassPulse is a full-stack real-time engagement platform built for teachers conducting live classes on YouTube. It connects to YouTube Live Chat via the **YouTube Data API v3**, extracts valid poll votes from student comments using a modular detection engine, and broadcasts live vote analytics and leaderboards to the teacher dashboard over **WebSockets**.
+
+**Live Demo:** [class-pulse-flame.vercel.app](https://class-pulse-flame.vercel.app)
 
 ---
 
-## 🏗️ Architecture
+## Problem Statement
 
+Teachers running live classes on YouTube often have dozens or hundreds of students replying to questions in a fast-moving chat feed. Manually counting answers, tracking participation, and running quick comprehension checks during a stream is slow and disrupts teaching flow.
+
+## Solution
+
+ClassPulse automates live classroom polling directly on top of YouTube Live Chat:
+
+1. **Stream Ingestion:** Accepts a YouTube Live URL or video ID, resolves the active `liveChatId`, and polls incoming messages via YouTube Data API v3.
+2. **Comment Vote Parsing:** A modular `BaseVoteDetector` (`RegexVoteDetector` with an extensible `AIVoteDetector` hook) filters noise and extracts votes from both concise (`A`, `2)`, `aaa`) and natural-language (`"Option B"`, `"I choose C"`, `"Answer is D"`) student replies while preventing duplicate votes per student.
+3. **Real-Time Broadcasting:** FastAPI WebSockets push live vote counts, engagement metrics, leaderboards, and chat feeds to a React + TypeScript dashboard without page refreshes.
+
+---
+
+## Features
+
+- **YouTube Live Chat Integration:** Connects via YouTube Data API v3 (`liveStreamingDetails` & `/liveChat/messages`) using video URLs or IDs.
+- **Interactive Poll Lifecycle:** Create, edit, start, pause, resume, reset, and end polls with 2–6 options, optional correct answers, and configurable countdown timers.
+- **Natural-Language Vote Detection:** Recognizes single letters/numbers (`A`, `B`, `1`, `2)`), repeated letters (`aaa`, `BBB`), prefixed answers (`Option A`, `Ans: C`), and conversational responses (`I choose B`, `I think C is correct`).
+- **Real-Time Analytics & Charts:** Live Chart.js Bar and Doughnut visualizations, active participant tracking, attendance (`#present`), and leaderboard scoring (participation credit for opinion polls; correctness scoring for graded polls).
+- **CSV Reporting:** Export poll results, attendance records, leaderboards, and quiz summaries as CSV files.
+- **Dual Database Support:** Async SQLAlchemy supporting SQLite for local development and PostgreSQL (`asyncpg`) for production.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| **Backend** | Python 3.10+, FastAPI, Async SQLAlchemy, Pydantic, WebSockets, `httpx`, Uvicorn, Pytest |
+| **Frontend** | React, TypeScript, Vite, Tailwind CSS, Chart.js (`react-chartjs-2`), Zustand, TanStack React Query |
+| **Database** | SQLite (`aiosqlite`) locally; PostgreSQL (`asyncpg`) in production |
+| **External API** | YouTube Data API v3 |
+| **Deployment & CI** | Vercel (Frontend), Render / Procfile (Backend), GitHub Actions |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    YT["YouTube Live Stream Chat"] --> API["YouTube Data API v3"]
+    API --> Poller["FastAPI Chat Poller (backend/app/connectors/youtube.py)"]
+    Poller --> Detector["Vote Detection Engine (backend/app/services/vote_detector.py)"]
+    Detector --> DB["Async SQLAlchemy (SQLite / PostgreSQL)"]
+    Detector --> WS["WebSocket Connection Manager (backend/app/websocket/manager.py)"]
+    WS --> UI["Teacher Dashboard (React + TypeScript + Chart.js)"]
 ```
-YouTube Live Stream
-       │
-       ▼
-YouTube Data API v3 (Live Chat API)
-       │
-       ▼
-Backend Chat Listener & Poller (FastAPI)
-       │
-       ▼
-Modular Vote Detection Engine (Regex & AI extensible)
-       │
-       ▼
-Async SQLAlchemy Database (SQLite / PostgreSQL)
-       │
-       ▼
-WebSocket Connection Manager (Real-time broadcasting)
-       │
-       ▼
-Teacher Dashboard UI (React + Tailwind CSS + Chart.js)
+
+---
+
+## Project Structure
+
+```text
+ClassPulse/
+├── .github/workflows/
+│   └── ci.yml                        # Automated backend pytest workflow
+├── backend/
+│   ├── app/
+│   │   ├── main.py                   # FastAPI entrypoint, routers, SPA static serving
+│   │   ├── database.py               # Async SQLAlchemy engine & session setup
+│   │   ├── connectors/
+│   │   │   ├── base.py               # Abstract chat connector interface
+│   │   │   └── youtube.py            # YouTube Data API v3 live chat connector
+│   │   ├── models/models.py          # ORM models (sessions, polls, votes, attendance)
+│   │   ├── schemas/schemas.py        # Pydantic request/response schemas
+│   │   ├── routers/                  # REST endpoints (sessions, polls, quiz, attendance, leaderboard, analytics, reports, settings, activity)
+│   │   ├── services/
+│   │   │   ├── chat_processor.py     # Incoming message pipeline
+│   │   │   ├── polling.py            # Background live chat polling service
+│   │   │   └── vote_detector.py      # BaseVoteDetector, RegexVoteDetector, AIVoteDetector
+│   │   └── websocket/manager.py      # WebSocket room & broadcast manager
+│   ├── tests/
+│   │   └── test_vote_detector.py     # Pytest unit tests for vote detection
+│   ├── .env.example
+│   ├── pytest.ini
+│   ├── requirements.txt
+│   └── run.py
+├── frontend/
+│   ├── src/
+│   │   ├── components/               # Header, Layout, Sidebar, LiveChatFeed, PollChart
+│   │   ├── hooks/useWebSocket.ts
+│   │   ├── pages/                    # Dashboard, PollsPage, ReportsPage
+│   │   ├── services/                 # REST API & WebSocket clients
+│   │   ├── store/                    # Zustand state management
+│   │   └── types/
+│   ├── package.json
+│   └── vite.config.ts
+├── .env.example
+├── LICENSE
+├── Procfile
+├── render.yaml
+├── vercel.json
+├── start.bat
+└── start.sh
 ```
 
 ---
 
-## ✨ Core Features
-
-### 1. YouTube Live Integration & Mock Simulator
-- **Live Stream Connection:** Accepts YouTube video URLs or video IDs (e.g., `https://www.youtube.com/watch?v=dQw4w9WgXcQ` or `dQw4w9WgXcQ`).
-- **Official API:** Uses the YouTube Data API v3 (`liveChatId` & `/liveChat/messages`) with adaptive polling intervals.
-- **Resilient Polling:** Graceful handling of API rate limits, stream end, network disconnects, and errors.
-- **Built-in Mock Chat Simulator:** Test the system instantly without needing an active YouTube stream or API key! Includes a live simulated student chat stream and custom message injection.
-
-### 2. Teacher Dashboard & Real-Time Controls
-- **Poll Management:** Create, edit, start, pause, resume, reset, and end polls.
-- **Poll Properties:** Question, 2 to 6 options (with keyword shortcuts like A/B/C/D), optional correct answer, and optional auto-end duration timers (15s, 30s, 60s, 120s, 300s).
-- **Live Visualizations:** Interactive Chart.js Bar & Doughnut charts updating live via WebSockets.
-- **Live Metrics Bar:** Real-time stats for Active Students, Present Count (`#present`), Total Votes, and Responses Per Minute (RPM).
-- **Live Chat & Vote Feed:** Dual-mode feed displaying incoming YouTube comments and highlighting detected votes (with Correct/Incorrect badges).
-
-### 3. Automatic Vote Detection
-- **Simple Formats:** `A`, `B`, `C`, `D`, `1`, `2`, `3`, `4`, `(A)`, `B.`, `1)`
-- **Natural Language Formats:**
-  - `"Option A"`, `"option 2"`, `"ans B"`, `"Answer is C"`
-  - `"I choose B"`, `"I pick A"`, `"I vote 3"`
-  - `"My answer is D"`, `"I think option C is correct"`
-  - `"aaa"`, `"BBB"` (repeated letter votes)
-- **Duplicate Prevention:** Prevents double voting from the same student on the same poll.
-- **Modular AI Extension:** Built on `BaseVoteDetector` so AI/LLM natural language models can be plugged in seamlessly.
-
-### 4. Poll Analytics & CSV Export
-- Total participants & overall engagement percentage.
-- Correct vs. Incorrect vote counts when a correct answer is set.
-- Per-poll voter breakdown showing individual student votes.
-- Instant CSV export for Poll Results, Attendance (`#present`), Leaderboards, and Quizzes.
-
----
-
-## 🚀 Tech Stack
-
-- **Frontend:** React 19, Vite, TypeScript, Tailwind CSS, Chart.js (`react-chartjs-2`), Zustand, TanStack React Query, Lucide Icons, React Hot Toast
-- **Backend:** Python 3.10+, FastAPI, SQLAlchemy (Async), Uvicorn, WebSockets, `httpx`, Pydantic v2
-- **Database:** SQLite for local development (`classpulse.db`), PostgreSQL compatible (`asyncpg` ready for production)
-- **APIs:** YouTube Data API v3
-
----
-
-## 🛠️ Installation & Setup
+## Installation
 
 ### Prerequisites
-- **Python 3.10+**
-- **Node.js 18+**
+- Python 3.10+
+- Node.js 18+
+- A YouTube Data API v3 key from [Google Cloud Console](https://console.cloud.google.com/)
 
-### 1. Clone & Configure Environment
-Copy `.env.example` to create your local `.env` configuration file:
-```bash
-cp .env.example .env
-```
+### 1. Backend Setup
 
-### 2. Backend Setup
 ```bash
 cd backend
 python -m venv venv
-
-# On Windows:
-.\venv\Scripts\activate
-
-# On Linux / macOS:
-# source venv/bin/activate
-
+# Windows: .\venv\Scripts\activate
+# Linux/macOS: source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 3. Frontend Setup
+### 2. Frontend Setup
+
 ```bash
-cd ../frontend
+cd frontend
 npm install
 ```
 
 ---
 
-## 🔑 YouTube API Setup Instructions
+## Configuration
 
-To connect to live YouTube live streams:
-1. Go to the [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a new project (or select an existing one).
-3. Navigate to **APIs & Services > Library** and enable **YouTube Data API v3**.
-4. Navigate to **APIs & Services > Credentials** and click **Create Credentials > API Key**.
-5. Copy your API Key.
-6. Open the ClassPulse web dashboard, navigate to **Settings**, paste your API Key into the **YouTube API Key** field, and click **Save Settings**. Alternatively, add `YOUTUBE_API_KEY=your_key` to your `.env` file.
+Copy `.env.example` to `.env` (in the repo root or `backend/.env`) and set your values:
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `8000` | Backend HTTP/WebSocket port |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./classpulse.db` | Async SQLAlchemy database URL (SQLite or `postgresql+asyncpg://...`) |
+| `YOUTUBE_API_KEY` | *(required for live streams)* | YouTube Data API v3 key (can also be configured in the dashboard Settings UI) |
+| `VITE_API_URL` | `http://localhost:8000` | Backend API base URL used by the Vite frontend |
 
 ---
 
-## 🏃 Running the Application
+## Usage
 
-### Option A: One-Command Startup (Recommended)
+### Run Locally
 
-**Windows:**
-```cmd
-start.bat
-```
-
-**Linux / macOS:**
 ```bash
-chmod +x start.sh
-./start.sh
-```
-
-### Option B: Manual Startup
-
-**Backend Server:**
-```bash
+# Terminal 1 — Backend (http://localhost:8000)
 cd backend
 python run.py
-```
-*(Backend runs on `http://localhost:8000`)*
 
-**Frontend Server:**
-```bash
+# Terminal 2 — Frontend (http://localhost:5173)
 cd frontend
 npm run dev
 ```
-*(Frontend dev server runs on `http://localhost:5173`)*
+
+Or use the convenience scripts: `start.bat` (Windows) or `./start.sh` (Linux/macOS).
+
+### Run Automated Tests
+
+```bash
+cd backend
+python -m pytest
+```
+
+### Health Check
+
+```bash
+curl http://localhost:8000/api/health
+```
+
+```json
+{"status": "healthy", "service": "ClassPulse API"}
+```
 
 ---
 
-## 🧪 Testing with Mock Chat Simulator (No YouTube Key Required)
+## Deployment & Demo
 
-1. Open `http://localhost:5173` (or `http://localhost:8000`).
-2. Click **New Live Class Session** and enter a title (e.g. *"Demo Physics Class"*).
-3. On the Dashboard, click **Start Mock Stream** in the **Mock Chat Simulator** banner.
-4. Go to **Polls** and click **Create Poll** (or launch a draft poll).
-5. Watch simulated students vote live in real time! You can also type custom test messages in the simulator text box to verify natural language response parsing.
+- **Live Frontend:** [https://class-pulse-flame.vercel.app](https://class-pulse-flame.vercel.app)
+- **Unified Production Build (Render):** Configured via `render.yaml`, which builds `frontend/dist` and serves both the API and SPA through FastAPI (`backend/app/main.py`).
 
 ---
 
-## 📦 Production Deployment (PostgreSQL + Render / Vercel / Heroku)
+## Current Project Status
 
-### Backend Deployment (Render / Heroku / Railway)
-1. Set environment variables:
-   - `DATABASE_URL`: `postgresql+asyncpg://user:password@host:5432/dbname`
-   - `PORT`: `8000`
-2. Run backend via Uvicorn:
-   ```bash
-   uvicorn app.main:app --host 0.0.0.0 --port 8000
-   ```
-
-### Frontend Deployment (Vercel / Netlify / Single Server)
-- The FastAPI backend is configured to serve the Vite frontend static production bundle from `frontend/dist` automatically when built!
-- To create a unified production build:
-  ```bash
-  cd frontend
-  npm run build
-  ```
-- Running `python run.py` will serve both the REST API, WebSockets, and the frontend single-page application at `http://localhost:8000`.
+- **Live & Functional:** Core YouTube Live Chat polling, regex vote detection, live WebSocket poll broadcasting, leaderboard scoring, and CSV export are implemented and deployed.
+- **Automated Testing:** Unit tests for the vote detection engine run via `pytest` and GitHub Actions CI.
 
 ---
 
-## 📄 License
-MIT License. Created for interactive live classroom engagement.
+## Future Improvements
+
+- Add integration tests for FastAPI poll/session endpoints and WebSocket broadcasting using an in-memory SQLite test database.
+- Implement an optional LLM-backed classifier inside `AIVoteDetector` for free-form open-ended student responses.
+- Add teacher authentication / multi-tenant session isolation for public multi-instructor deployments.
+- Add dashboard screenshots and a short live stream walkthrough GIF.
+
+---
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `python -m pytest` inside `backend/` before submitting changes.
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
