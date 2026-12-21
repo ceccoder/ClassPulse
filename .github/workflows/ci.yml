@@ -19,7 +19,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install test dependencies
-        run: python -m pip install pytest
+        run: python -m pip install pytest -r backend/requirements.txt
 
       - name: Run vote detector unit tests
         working-directory: backend
